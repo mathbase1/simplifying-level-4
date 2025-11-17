@@ -1,1 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Algebra Fraction-Builder</title>
+<style>
+  :root   { font-family: system-ui, sans-serif; }
+  body    { margin:0; padding:2rem; display:grid; gap:1.6rem; place-items:center; background:#fafbfe; }
 
+  /* ===== GAME STYLES ===== */
+  #gameScreen              { display:none; gap:1.6rem; place-items:center; }
+  #exprBox                 { font-size:1.6rem; font-weight:600; background:#fff; padding:.7rem 1rem;
+                             border-radius:.6rem; box-shadow:0 2px 6px rgba(0,0,0,.12); user-select:none; line-height:2.15rem; }
+  .exprTerm                { display:inline-block; padding:.15rem .35rem; border-radius:.4rem; }
+  .exprTerm:hover          { outline:2px solid #4f46e5; cursor:grab; }
+  .tile                    { padding:.45rem .8rem; background:#4f46e5; color:#fff; border-radius:.55rem;
+                             box-shadow:0 2px 4px rgba(0,0,0,.15); cursor:default; }
+  #workspace               { display:flex; gap:1.2rem; flex-wrap:wrap; }
+  .zone                    { width:170px; min-height:120px; background:#f0f2ff; border:2px dashed #9092dd;
+                             border-radius:.8rem; padding:.6rem; display:flex; flex-direction:column;
+                             align-items:center; gap:.4rem; transition:background .12s; }
+  .zone h2                 { margin:.2rem 0 .4rem; font-size:1.05rem; color:#4f46e5; }
+  .sumOut                  { font-size:1.3rem; font-weight:700; margin-top:auto; min-height:1.3rem; }
+  #resultBox               { font-size:1.5rem; font-weight:700; color:#1a7c00; min-height:1.6rem; }
+  button                   { padding:.55rem 1.3rem; font-size:1rem; border:none; border-radius:.4rem;
+                             background:#10b981; color:#fff; cursor:pointer; }
+  #statusBar               { font-size:1.1rem; font-weight:600; }
+  /* fraction rendering */
+  .frac                    { display:inline-block; text-align:center; vertical-align:middle; }
+  .frac .num               { display:block; padding-bottom:2px; }
+  .frac .den               { display:block; border-top:1px solid #000; padding-top:2px; }
+</style>
+</head>
+<body>
+
+<!-- ===== START-UP MENU ===== -->
+<div id="menuScreen">
+  <h2>Algebra Fraction-Builder — Setup</h2>
+  <label>Name&nbsp;:
+    <input id="userName" type="text" placeholder="Your name" required>
+  </label>
+  <fieldset style="border:none; padding:0;">
+    <legend style="font-weight:600;">Choose mode</legend>
+    <label>
+      <input type="radio" name="mode" value="target" checked>
+      Target score
+      <input id="targetScore" type="number" min="1" value="10" style="width:70px;">
+    </label><br>
+    <label>
+      <input type="radio" name="mode" value="timed">
+      Time limit
+      <select id="timeSelect">
+        <option value="0">No limit</option>
+        <option value="300">5&nbsp;min</option>
+        <option value="600">10&nbsp;min</option>
+        <option value="900">15&nbsp;min</option>
+      </select>
+    </label>
+  </fieldset>
+  <button id="startBtn">Start</button>
+</div>
+
+<!-- ===== GAME SCREEN ===== -->
+<div id="gameScreen">
+  <h1>Drag each factor into its bucket</h1>
+  <div id="statusBar"></div>
+  <div id="exprBox"></div>
+  <section id="workspace"></section>
+  <div id="resultBox"></div>
+  <div>
+    <button id="skipBtn" style="display:inline-block;">Skip</button>
+    <button id="nextBtn" style="display:none;">Next question</button>
+  </div>
+</div>
+
+<script>
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const letters=['x','y','a','b','m','n','p','q'];
+const supDigits={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','-':'⁻'};
+const toSup=str=>String(str).split('').map(ch=>supDigits[ch]||'').join('');
+const gcd=(a,b)=>b===0?Math.abs(a):gcd(b,a%b);
+
+/* ---------- state ---------- */
+let totals={}, need=0, placed=0, cats=[];
+let numCoeff=1, denCoeff=1;
+let playerName='', mode='', targetScore=0, timeLimit=0, timeRemaining=0;
+let score=0, timerId=null, gameActive=false;
+let idCounter=0;
+
+/* ---------- status / end-game ---------- */
+function updateStatus(){
+  const sb=$('statusBar');
+  let txt=`${playerName} — Score: ${score}`;
+  if(mode==='target') txt+=` / ${targetScore}`;
+  if(mode==='timed' && timeLimit>0){
+    const m=String(Math.floor(timeRemaining/60)).padStart(2,'0');
+    const s=String(timeRemaining%60).padStart(2,'0');
+    txt+=` — ${m}:${s}`;
+  }
+  sb.textContent=txt;
+}
+function endGame(){
+  gameActive=false;
+  if(timerId) clearInterval(timerId);
+  alert(`${playerName}, your session is over.\nFinal score: ${score}`);
+  $('gameScreen').style.display='none'; $('menuScreen').style.display='grid';
+}
+
+/* ---------- bucket builder ---------- */
+function buildBuckets(){
+  $('workspace').innerHTML=''; totals={}; numCoeff=1; denCoeff=1; cats.sort();
+  cats.forEach(cat=>{
+    totals[cat]=0; const z=document.createElement('div'); z.className='zone'; z.dataset.cat=cat;
+    const h=document.createElement('h2'); h.textContent=cat==='const'? 'numbers' : `${cat} terms`; z.appendChild(h);
+    const s=document.createElement('div'); s.className='sumOut'; s.id='sum-'+cat; s.textContent='1'; z.appendChild(s);
+    z.addEventListener('dragover',e=>{e.preventDefault(); z.style.background='#e3e5ff';});
+    z.addEventListener('dragleave',()=>{z.style.background='#f0f2ff';});
+    z.addEventListener('drop',e=>{
+      e.preventDefault(); z.style.background='#f0f2ff'; const d=JSON.parse(e.dataTransfer.getData('application/json'));
+      if(d.cat!==cat||d.used) return; const effPow=d.pow*(d.side==='num'?1:-1);
+      const tile=document.createElement('div'); tile.className='tile'; tile.textContent=cat==='const'? String(d.val) : d.cat+toSup(effPow);
+      z.insertBefore(tile,s);
+      if(cat==='const'){ if(d.side==='num') numCoeff*=d.val; else denCoeff*=d.val; $('sum-const').textContent=showCoeff(); }
+      else{ totals[cat]+=effPow; $('sum-'+cat).textContent=labExp(cat);} const src=$('src-'+d.id); if(src){src.dataset.used='1'; src.style.opacity='.4'; src.draggable=false;}
+      if(++placed===need) reveal();
+    }); $('workspace').appendChild(z);
+  });
+}
+function labExp(cat){ const e=totals[cat]; if(e===0) return '1'; return cat+toSup(e); }
+function showCoeff(){ const g=gcd(numCoeff,denCoeff); const n=numCoeff/g,d=denCoeff/g; return d===1? String(n):`${n}/${d}`; }
+
+/* ---------- reveal ---------- */
+function reveal(){
+  const numPart=[],denPart=[]; const g=gcd(numCoeff,denCoeff); const n=numCoeff/g, d=denCoeff/g;
+  if(!(n===1&&d!==1&&cats.every(c=>totals[c]<=0))) numPart.push(String(n)); if(d!==1) denPart.push(String(d));
+  cats.filter(c=>c!=='const').forEach(c=>{ const e=totals[c]; if(e>0) numPart.push(c+toSup(e)); else if(e<0) denPart.push(c+toSup(-e)); });
+  const simp=denPart.length? `<span class="frac"><span class="num">${numPart.join(' · ')}</span><span class="den">${denPart.join(' · ')}</span></span>` : numPart.join(' · ');
+  $('resultBox').innerHTML='Simplified: '+simp;
+  if(!gameActive) return; score++; updateStatus(); $('skipBtn').style.display='none'; $('nextBtn').style.display='inline-block'; $('nextBtn').disabled=false; if(mode==='target'&&score>=targetScore) endGame();
+}
+
+function fixDots(p){ const el=[...p.childNodes].filter(n=>n.nodeType===1); p.innerHTML=''; el.forEach((e,i)=>{ if(i) p.appendChild(document.createTextNode(' · ')); p.appendChild(e);}); }
+
+/* ---------- token factory ---------- */
+function createExprSpan(tok){
+  const span=document.createElement('span'); const id=idCounter++;
+  // show power in expression only if >1
+  span.textContent = tok.cat==='const' ? String(tok.val) : (tok.pow===1 ? tok.cat : tok.cat+toSup(tok.pow));
+  span.id='src-'+id; span.className='exprTerm'; span.draggable=true;
+  span.dataset.cat=tok.cat; span.dataset.side=tok.side; span.dataset.pow=tok.pow; span.dataset.used='0'; if(tok.cat==='const') span.dataset.val=tok.val;
+  span.addEventListener('dragstart',e=>{ span.classList.add('dragging'); e.dataTransfer.setData('application/json',JSON.stringify({id,cat:tok.cat,side:tok.side,pow:tok.pow,val:tok.val||null,used:false}));}); span.addEventListener('dragend',()=>span.classList.remove('dragging'));
+  span.addEventListener('click',()=>{ if(span.dataset.used==='1'||tok.cat==='const') return; const p=parseInt(span.dataset.pow); if(p<=1) return; const parent=span.parentNode; if(span.previousSibling&&span.previousSibling.nodeType===3&&span.previousSibling.textContent.trim()==='·') parent.removeChild(span.previousSibling); if(span.nextSibling&&span.nextSibling.nodeType===3&&span.nextSibling.textContent.trim()==='·') parent.removeChild(span.nextSibling); for(let i=0;i<p;i++){ const nt={cat:tok.cat, side:tok.side, pow:1, val:tok.val}; const ns=createExprSpan(nt); parent.insertBefore(ns,span); if(i<p-1) parent.insertBefore(document.createTextNode(' · '),span);} parent.removeChild(span); need+=p-1; fixDots(parent); });
+  return span;
+}
+
+/* ---------- new problem ---------- */
+function newProblem(){
+  $('exprBox').innerHTML=''; $('resultBox').textContent=''; placed=0; $('nextBtn').style.display='none'; $('skipBtn').style.display='inline-block'; idCounter=0;
+  const hasDen=Math.random()<0.5; const vars=[...letters].sort(()=>Math.random()-0.5).slice(0,rnd(1,3)); const toks=[];
+  toks.push({cat:'const',side:'num',val:rnd(2,9),pow:1}); if(hasDen) toks.push({cat:'const',side:'den',val:rnd(2,9),pow:1});
+  vars.forEach(v=>{ toks.push({cat:v,side:'num',pow:rnd(1,3)}); if(hasDen&&Math.random()<0.7) toks.push({cat:v,side:'den',pow:rnd(1,3)}); for(let i=0;i<rnd(0,2);i++) toks.push({cat:v,side:'num',pow:rnd(1,3)});} );
+  need=toks.length; cats=[...new Set(toks.map(t=>t.cat))]; buildBuckets();
+  const num=toks.filter(t=>t.side==='num'); const den=toks.filter(t=>t.side==='den'); const app=(arr,p)=>arr.forEach((t,i)=>{ if(i) p.appendChild(document.createTextNode(' · ')); p.appendChild(createExprSpan(t));});
+  if(!den.length){ app(num,$('exprBox')); }
+  else{ const ns=document.createElement('span'); ns.className='num'; const ds=document.createElement('span'); ds.className='den'; app(num,ns); app(den,ds); const f=document.createElement('span'); f.className='frac'; f.appendChild(ns); f.appendChild(ds); $('exprBox').appendChild(f); }
+}
+
+/* ---------- buttons ---------- */
+$('nextBtn').addEventListener('click',()=>{ if(gameActive) newProblem(); }); $('skipBtn').addEventListener('click',()=>{ if(gameActive) newProblem(); });
+
+/* ---------- start ---------- */
+$('startBtn').addEventListener('click',()=>{
+  playerName=$('userName').value.trim()||'Player'; mode=document.querySelector('input[name="mode"]:checked').value; if(mode==='target'){ targetScore=Math.max(1,parseInt($('targetScore').value)||10); timeLimit=0; } else { timeLimit=parseInt($('timeSelect').value); timeRemaining=timeLimit; } score=0; gameActive=true; $('menuScreen').style.display='none'; $('gameScreen').style.display='grid'; updateStatus(); if(mode==='timed'&&timeLimit>0){ timerId=setInterval(()=>{ if(--timeRemaining<=0) endGame(); updateStatus(); },1000);} newProblem();
+});
+</script>
+</body>
+</html>
